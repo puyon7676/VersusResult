@@ -2,7 +2,6 @@ import { GameEnv, EvonaBools, EvonaActions } from "./GameEnv.js";
 import { EvonaTypes } from "./GameEnv.js";
 import { ClipboardHelper } from "./ClipboardHelper.js";
 import { bootstrapPlugins, initImportersLastUpdate } from "./SiteImporter.js";
-//import { EvonaMessageBox, MessageBoxResultTypes } from "./MessageBox.js"
 //環境初期化
 const env = new GameEnv;
 const isWebRunning = env.isWebRunning;
@@ -33,13 +32,13 @@ console.log(`**main()**`, env);
 const canActivateApp = isComingQiita(isLocal) || env.availComing;
 //const canActivateApp = isComingQiita(false)
 const currentUserHome = env.currentUserHome;
-//import { getSettingAccessInstance, getLogAccessInstance } from "./JsStoreHelper.js"
 import { mainAdmin } from "./mainAdmin.js";
 import { mainNormal, mainNormalInit, mainNormalInitToolTipMgr } from "./mainNormal.js";
 import { mainEditor } from "./mainResource.js";
 import { CharStatusClassifyTypes } from "./CharClass.js";
+import { videoSetup, gamepadSetup } from "./mainNormal.js";
 import { DockSet } from "./DockLaucher.js";
-import { VideoPlay } from "./VideoPlayer.js";
+import { HtmlMaker } from "./HtmlMaker.js";
 switch (env.admin) {
     case true:
         await mainAdmin(env);
@@ -90,17 +89,16 @@ switch (env.admin) {
                 }
             }
             else {
+                //スプラッシュUI初期化
+                const fsHtmlMaker = new HtmlMaker;
+                const splashName = `splash-screen`;
+                fsHtmlMaker.initFullScreen(splashName, `UI初期化中...`);
+                fsHtmlMaker.applyFullScreenCss(splashName);
                 const dockUI = new DockSet();
                 dockUI.env = env;
-                const video = new VideoPlay();
-                video.setup(env, dockUI);
-                const videoToolTip = await video.makeVideoCtlToolTip();
-                if (videoToolTip !== null) {
-                    dockUI.videoToolTip = videoToolTip; //ツールチップUI
-                    if (env.action === EvonaActions.VideoPlay) {
-                        dockUI.selectVideoPlay();
-                    }
-                }
+                const video = await videoSetup(env, dockUI);
+                await gamepadSetup(video);
+                fsHtmlMaker.hideFullScreenCss(splashName);
             }
         }
         break;

@@ -17,6 +17,7 @@ import { HtmlMakerTable } from "./HtmlMaker.js";
 import { HtmlMakerCommonCss } from "./HtmlMaker.js";
 import { EvonaMessageBox, MessageBoxResultTypes } from "./MessageBox.js";
 import { DragDropHelper } from "./HtmlMaker.js";
+import { GamepadHelper as GamepadHelper } from "./HtmlMaker.js";
 import { FilterOption } from "./FilterOption.js";
 import { RisticWords } from "./RisticWords.js";
 import { VideoPlay } from "./VideoPlayer.js";
@@ -1790,32 +1791,8 @@ ${HtmlMakerCommonCss.radioActCssText}
     setVisible(playerDlgElem.parentElement, false);
     setVisible(combatDlgElem.parentElement, false);
     fsHtmlMaker.hideFullScreenCss(splashName);
-    const video = new VideoPlay();
-    video.setup(env, dockUI);
-    const videoToolTip = await video.makeVideoCtlToolTip();
-    if (videoToolTip !== null) {
-        dockUI.videoToolTip = videoToolTip; //ツールチップUI
-        if (env.action === EvonaActions.VideoPlay) {
-            dockUI.selectVideoPlay();
-        }
-    }
-    //ゲームパッド
-    /*
-    const gamepad = new GamepadHelper()
-    gamepad.usingButtonChanged(5, on5btnChanged)    //L上
-    gamepad.usingButtonChanged(6, on6btnChanged)    //R上
-    gamepad.usingButtonChanged(12, on12btnChanged)
-    gamepad.enableGamePad()
-    function on5btnChanged(item: GamepadHelperItem) {
-        console.log(`**on5btnChanged**`, item)
-    }
-    function on6btnChanged(item: GamepadHelperItem) {
-        console.log(`**on6btnChanged**`, item)
-    }
-    function on12btnChanged(item: GamepadHelperItem) {
-        console.log(`**on12btnChanged**`, item)
-    }
-    */
+    const video = await videoSetup(env, dockUI);
+    await gamepadSetup(video);
     //UIアクティブ化要求
     chListUI.requestActivate = requestActivate;
     summaryUI.requestActivate = requestActivate;
@@ -1958,6 +1935,182 @@ ${HtmlMakerCommonCss.radioActCssText}
         await combatResult.replaceJudge(imgLoader);
         //ガイド更新
         await combatResult.updateGuide();
+    }
+}
+export async function videoSetup(env, dockUI) {
+    const video = new VideoPlay();
+    await video.setup(env, dockUI);
+    const videoToolTip = await video.makeVideoCtlToolTip();
+    if (videoToolTip !== null) {
+        dockUI.videoToolTip = videoToolTip; //ツールチップUI
+        if (env.action === EvonaActions.VideoPlay) {
+            dockUI.selectVideoPlay();
+        }
+    }
+    return video;
+}
+export async function gamepadSetup(video) {
+    //ゲームパッド
+    /*
+    */
+    const gamepad = new GamepadHelper();
+    gamepad.usingButtonChanged(5, on5btnChanged); //L上
+    gamepad.usingButtonChanged(6, on6btnChanged); //R上
+    gamepad.usingButtonChanged(7, on5btnChanged); //L下
+    gamepad.usingButtonChanged(8, on6btnChanged); //R下
+    gamepad.usingButtonChanged(1, on12btnChanged);
+    gamepad.usingButtonChanged(2, on12btnChanged);
+    gamepad.usingButtonChanged(3, on12btnChanged);
+    gamepad.usingButtonChanged(4, on12btnChanged);
+    gamepad.usingButtonChanged(9, on12btnChanged);
+    gamepad.usingButtonChanged(10, on12btnChanged);
+    gamepad.usingButtonChanged(11, on12btnChanged);
+    gamepad.usingButtonChanged(12, on12btnChanged);
+    gamepad.enableGamePad();
+    gamepad.initVirtualPointer();
+    const bidEnter1 = 1;
+    const bidEnter2 = 3;
+    const bidPlay1 = 2;
+    const bidPlay2 = 4;
+    const bidYes = 1;
+    const bidNo = 3;
+    const bidCancel = 4;
+    async function on5btnChanged(item) {
+        //console.log(`**on5btnChanged**`, item)
+        if (item.isRelease) {
+            const elems = gamepad.getElemsCurrentPos();
+            if (elems === null)
+                return;
+            for (const elem of elems) {
+                if (elem.tagName.toLowerCase() !== `dialog`)
+                    continue;
+                //console.log(elem)
+                video.movePrev(elem.className);
+            }
+        }
+    }
+    async function on6btnChanged(item) {
+        //console.log(`**on6btnChanged**`, item)
+        if (item.isRelease) {
+            const elems = gamepad.getElemsCurrentPos();
+            if (elems === null)
+                return;
+            for (const elem of elems) {
+                if (elem.tagName.toLowerCase() !== `dialog`)
+                    continue;
+                //console.log(elem)
+                video.moveNext(elem.className);
+            }
+        }
+    }
+    async function on12btnChanged(item) {
+        //console.log(`**on12btnChanged**`, item)
+        if (item.isRelease) {
+            if (EvonaMessageBox.findOverlay() === null) {
+                //メッセージを表示していない
+                if (item.bid === bidEnter1 || item.bid === bidEnter2)
+                    onGamePadEnterAction();
+                else if (item.bid === bidPlay1 || item.bid === bidPlay2)
+                    await onGamePadPlayAction();
+            }
+            else {
+                //メッセージを表示している
+                const btns = EvonaMessageBox.findButtons();
+                if (btns !== null) {
+                    //１個多いので注意！
+                    if (item.bid === bidYes && btns.length >= 2)
+                        btns[1].click();
+                    else if (item.bid === bidNo && btns.length >= 3)
+                        btns[2].click();
+                    else if (item.bid === bidCancel && btns.length >= 4)
+                        btns[3].click();
+                }
+            }
+        }
+    }
+    function onGamePadEnterAction() {
+        const elems = gamepad.getElemsCurrentPos();
+        if (elems === null)
+            return;
+        console.log(`**on12btnChanged**`, elems);
+        const btnClass = [
+            //動画再生コントロール
+            `video_controls-tool-acts-open`,
+            `video_controls-tool-acts-back`,
+            `video_controls-tool-acts-next`,
+            `video_controls-tool-acts-seek`,
+            `video_controls-tool-acts-list`,
+            `video_controls-tool-acts-edit`,
+            //フォルダタイプ選択
+            `video_folderType-tool-b4`, //閉じる
+            `folderType-select-type`,
+            //フォルダ名選択
+            `video_folderName-tool-acts-ok`,
+            `video_folderName-tool-acts-cancel`,
+            `folderName-select-type`,
+            //時間選択
+            `video_controls-timeSelect-hhUpBtn`,
+            `video_controls-timeSelect-hhValues`,
+            `video_controls-timeSelect-hhDwBtn`,
+            `video_controls-timeSelect-mmUpBtn`,
+            `video_controls-timeSelect-mmValues`,
+            `video_controls-timeSelect-mmDwBtn`,
+            `video_controls-timeSelect-ssUpBtn`,
+            `video_controls-timeSelect-ssValues`,
+            `video_controls-timeSelect-ssDwBtn`,
+            //プレイリスト一覧
+            `video_controls-choice-tool-b4`,
+            `video_controls-choice-playListCtl-*`,
+            //部分切り出し
+            `video_edit-tool-b4`, //閉じる
+            `video_edit-tool-act`, //保存
+            `startUpDn-upBtn`,
+            `startUpDn-values`,
+            `startUpDn-dwBtn`,
+            `endUpDn-upBtn`,
+            `endUpDn-values`,
+            `endUpDn-dwBtn`,
+            `videoEdit-start-btn`,
+            `videoEdit-end-btn`,
+            //フォルダタイプ選択
+            `video_folderType-tool-b4`, //閉じる
+            `folderType-select-type`,
+        ];
+        for (const elem of elems) {
+            const tagName = elem.tagName.toLowerCase();
+            switch (tagName) {
+                case `button`:
+                    for (const className of btnClass) {
+                        if (className.includes(`*`)) {
+                            const pos = className.lastIndexOf(`*`);
+                            if (pos === -1)
+                                continue;
+                            const classNameFind = className.substring(0, pos);
+                            if (elem.className.substring(0, classNameFind.length) === classNameFind) {
+                                elem.click();
+                                return;
+                            }
+                        }
+                        if (elem.classList.contains(className)) {
+                            elem.click();
+                            return;
+                        }
+                    }
+                    break;
+                case `div`:
+                    const div = elem;
+                    for (const className of btnClass) {
+                        if (!div.classList.contains(className))
+                            continue;
+                        elem.click();
+                        return;
+                    }
+                    break;
+            }
+        }
+    }
+    async function onGamePadPlayAction() {
+        await video.playAction();
     }
 }
 //# sourceMappingURL=mainNormal.js.map

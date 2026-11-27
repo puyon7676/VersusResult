@@ -2,6 +2,7 @@ import { EvonaActions } from "./GameEnv.js";
 import { HtmlMaker } from "./HtmlMaker.js";
 import { HtmlMakerCommonCss, HtmlMakerMisc } from "./HtmlMaker.js";
 import { HtmlMakerOptionInput } from "./HtmlMaker.js";
+import { HtmlMakerOptionRadio, HtmlMakerOptionItemSelectTypes } from "./HtmlMaker.js";
 import { HtmlMakerChoiceItem, HtmlMakerChoice, HtmlMakerChoiceTwinModes, HtmlMakerChoiceHeaderModes } from "./HtmlMaker.js";
 import { HtmlMakerTable } from "./HtmlMaker.js";
 import { HtmlMakerToolTipMgr, HtmlMakerToolTipCloseTypes, HtmlMakerToolTipMgrTypes } from "./HtmlMaker.js";
@@ -79,19 +80,46 @@ export class VideoPlay {
     onVideoError = async (event) => {
         console.log(`**onVideoError**`, event);
     };
-    setSrc(file) {
-        this.videoFile = file.name;
-        const url = URL.createObjectURL(file);
-        this.videoElem.src = url;
-        this.videoFullPath = ElectronTools.getFullPath(file) || ``;
-        this.repeatMap.set(file, url);
+    async getElectronFilePath(file) {
+        const filePath = await file.text();
+        return filePath;
     }
-    revokeSrc() {
+    async isUsingElectronFile(file) {
+        return file.size < 1024 ? true : false;
+    }
+    async setSrc(file) {
+        this.videoFile = file.name;
+        await this.sendSetTitle();
+        /*
+        const url = URL.createObjectURL(file)
+        this.videoElem.src = url
+
+        this.videoFullPath = ElectronTools.getFullPath(file) || ``
+
+        this.repeatMap.set(file, url)
+        */
+        if (await this.isUsingElectronFile(file)) {
+            const filePath = await this.getElectronFilePath(file);
+            this.videoElem.src = filePath;
+            this.videoFullPath = filePath;
+            this.repeatMap.set(file, filePath);
+        }
+        else {
+            const url = URL.createObjectURL(file);
+            this.videoElem.src = url;
+            this.videoFullPath = ElectronTools.getFullPath(file) || ``;
+            this.repeatMap.set(file, url);
+        }
+    }
+    async revokeSrc() {
         const urls = this.repeatMap.entries();
         let existFile = null;
         for (const [file, url] of urls) {
             if (file.name === this.videoFile) {
-                URL.revokeObjectURL(url);
+                //URL.revokeObjectURL(url)
+                if (!await this.isUsingElectronFile(file)) {
+                    URL.revokeObjectURL(url);
+                }
                 existFile = file;
                 break;
             }
@@ -103,14 +131,14 @@ export class VideoPlay {
     }
     async playNext() {
         this.resetVideoEdit();
-        const existFile = this.revokeSrc();
+        const existFile = await this.revokeSrc();
         if (this.playList.length === 0 && !this.canRepaet) {
             this.videoFile = ``;
             return;
         }
         const videoInfo = this.playList[0];
         this.playList.splice(0, 1);
-        this.setSrc(videoInfo);
+        await this.setSrc(videoInfo);
         await this.videoElem.play();
         this.shuffle();
         if (this.canRepaet) {
@@ -172,6 +200,7 @@ export class VideoPlay {
         videoElem.style.display = `none`;
         videoElem.style.width = `98vw`; //`100vw`
         videoElem.style.height = `98vh`; //`100vh`
+        //videoElem.style.position = `fixed`  //これを入れないとなぜか「ポインタ<div>」が下に表示される
         //videoElem.width = 100
         //videoElem.height = 100
         //videoElem.autoplay = true
@@ -239,22 +268,75 @@ export class VideoPlay {
     drogdrop = new DragDropHelper();
     fsHtmlMaker = new HtmlMaker;
     splashName = `splash-screen`;
-    setup(env, dockUI) {
+    async setup(env, dockUI) {
         this.env = env;
         this.dockUI = dockUI;
+        const sources = await env.loadJson(`./folderTypes.json`);
+        const map = new Map(Object.entries(sources));
+        for (const [key, info] of map) {
+            //console.log(key, info)
+            this.videoSourceMap.set(key, info);
+        }
+        await this.sendScanDirs();
         this.setupVideoElem();
         this.setupYtPlayer();
         this.dockUI.videoPlay = this.videoElem;
         this.drogdrop.onDropFiles = this.doDropVideoFiles;
         this.drogdrop.Start(this.videoCssName);
     }
-    doDropVideoFiles = async (elem, files) => {
-        if (this.isAvailVideoFiles(files) === false)
-            return;
-        if (ElectronTools.isInElectron) {
-            const pathMap = ElectronTools.getFullPathMap(files);
-            console.log(pathMap);
+    async playAction() {
+        if (this.dockUI.selectedPlayer === this.videoElem) {
+            if (this.videoElem === null)
+                return;
+            if (this.videoElem.paused)
+                await this.videoElem.play();
+            else if (this.videoElem.played)
+                await this.videoElem.pause();
         }
+        else {
+            if (this.ytPlayer === null)
+                return;
+            const state = this.ytPlayer.getPlayerState();
+            if (state === 1) //再生中
+                this.ytPlayer.pauseVideo();
+            else if (state === 2) //一時停止中
+                this.ytPlayer.playVideo();
+        }
+    }
+    moveNext(dlgName) {
+        if (this.playListCtl !== null) {
+            if (dlgName === this.playListCtl.name) {
+                this.playListCtl.MoveNextRow();
+            }
+        }
+        if (this.folderNameToolTip !== null) {
+            if (dlgName === this.folderNameToolTip.name) {
+                this.folderNameToolTip.MoveNextRow();
+            }
+        }
+    }
+    movePrev(dlgName) {
+        if (this.playListCtl !== null) {
+            if (dlgName === this.playListCtl.name) {
+                this.playListCtl.MovePrevRow();
+            }
+        }
+        if (this.folderNameToolTip !== null) {
+            if (dlgName === this.folderNameToolTip.name) {
+                this.folderNameToolTip.MovePrevRow();
+            }
+        }
+    }
+    doDropVideoFiles = async (elem, files) => {
+        const fileArray = new Array;
+        for (const file of files) {
+            fileArray.push(file);
+        }
+        if (this.isAvailVideoFiles(fileArray) === false)
+            return;
+        await this.setupVideoModePlayList(fileArray);
+    };
+    async setupVideoModePlayList(fileArray) {
         let isFirstPlay = this.playList.length === 0 && this.videoFile === ``;
         let isFirstMsg = true;
         if (!isFirstPlay) {
@@ -269,8 +351,8 @@ export class VideoPlay {
                 isFirstMsg = false;
             }
         }
-        for (let iList = 0; iList < files.length; iList++) {
-            const file = files[iList];
+        for (let iList = 0; iList < fileArray.length; iList++) {
+            const file = fileArray[iList];
             let isOk = false;
             if (file.type === `video/mp4`)
                 isOk = true;
@@ -297,7 +379,7 @@ export class VideoPlay {
                 currentTimeText = currentTimeArray[currentTimeArray?.length - 1];
                 currentTime = isNaN(Number(currentTimeText)) ? 0 : Number(currentTimeText);
             }
-            this.setSrc(file);
+            await this.setSrc(file);
             this.videoElem.currentTime = currentTime;
             await this.videoElem.play();
             this.playList.splice(0, 1);
@@ -307,7 +389,7 @@ export class VideoPlay {
             //表示中なら内容を更新
             this.makePlayListCtl();
         }
-    };
+    }
     //ここから共通部分
     isInElectron = ElectronTools.isInElectron;
     videoToolTip = null; //ローカル動画再生
@@ -359,6 +441,709 @@ export class VideoPlay {
             this.ytPlayer.seekTo(seconds, true); //操作していない前提
         }
     }
+    async sendSetTitle() {
+        if (!this.isInElectron)
+            return;
+        let title = ``;
+        if (this.dockUI.selectedPlayer === this.videoElem) {
+            title = this.videoFile;
+        }
+        else {
+            title = ytInfos[this.ytIndex].title;
+        }
+        // 【Electron環境の場合】
+        // ブラウザエラーを防ぐため、この中だけで electron を読み込む
+        const { ipcRenderer } = window.require('electron');
+        console.log("Electron環境を検出しました。メインプロセスに合図を送ります。");
+        //ipcRenderer.send('win-action');
+        const result = await ipcRenderer.invoke('win-action', 'set-title', title);
+    }
+    async sendScanDirs() {
+        console.log(`**sendScanDirs**`);
+        if (!this.isInElectron)
+            return;
+        // 【Electron環境の場合】
+        // ブラウザエラーを防ぐため、この中だけで electron を読み込む
+        const { ipcRenderer } = window.require('electron');
+        console.log("Electron環境を検出しました。メインプロセスに合図を送ります。");
+        for (const [key, src] of this.videoSourceMap) {
+            const homeDir = src.url;
+            //ipcRenderer.send('win-action');
+            const resSubDirs = await ipcRenderer.invoke('win-action', 'scan-dir', homeDir);
+            console.log(`**sendScanDir::dir**`, homeDir, resSubDirs);
+            const subDirs = resSubDirs;
+            for (const subDir of subDirs) {
+                if (subDir.endsWith(`.files`))
+                    continue;
+                this.titles.push(subDir.replace(/\\/g, '/'));
+                /*
+                const resFiles = await ipcRenderer.invoke('win-action', 'scan-files', subDir)
+                console.log(`**sendScanDirs::files**`, subDir, resFiles)
+                const subFiles = resFiles as string[]
+                */
+            }
+        }
+        const jaCollator = new Intl.Collator('ja', {
+            numeric: true, // ★ ×5 と ×10 を数値として比較（×5 < ×10 にする）
+            ignorePunctuation: false, // ★ カッコや記号の差分（半角/全角、記号の種類）も無視せず識別する
+            sensitivity: 'accent' // ★ 濁点・半濁点・小文字（ぁ/あ）などの差分を厳密に区別してソートする！
+        });
+        const isAsc = true;
+        this.titles.sort((a, b) => {
+            return isAsc
+                ? jaCollator.compare(a, b)
+                : jaCollator.compare(b, a);
+        });
+    }
+    async sendScanFiles(subDir) {
+        console.log(`**sendScanDir**`);
+        if (!this.isInElectron)
+            return null;
+        // 【Electron環境の場合】
+        // ブラウザエラーを防ぐため、この中だけで electron を読み込む
+        const { ipcRenderer } = window.require('electron');
+        console.log(`**sendScanFiles::request**`, subDir);
+        const resFiles = await ipcRenderer.invoke('win-action', 'scan-files', subDir);
+        console.log(`**sendScanFiles::files**`, subDir, resFiles);
+        const subFiles = new Array;
+        for (const file of resFiles) {
+            if (file.toLowerCase().endsWith(`.jpg`))
+                continue;
+            subFiles.push(file);
+        }
+        return subFiles;
+    }
+    //ここからフォルダタイプ選択
+    //フォルダタイプ選択のオプションUI（ツールチップUIで作成）
+    folderTypeToolTip = null; //フォルダタイプ選択
+    folderTypeToolTipTitle = "フォルダタイプ選択";
+    folderTypePrefix = `video-folderType`;
+    folderNamePrefix = `video-folderName`;
+    onFolderTypeChanged = async (classify, selectedKey, selectedValue, changed, rowIndex) => {
+        //console.log(`onFolderTypeChanged::radio`, classify, selectedKey, selectedValue)
+        const prefix = this.folderTypePrefix;
+        if (!classify.startsWith(prefix))
+            return;
+        const key = classify.substring(prefix.length + 1);
+        this.selectFolderType(key);
+        this.toggleFolderToolTipUis();
+    };
+    selectFolderType(key) {
+        const info = this.videoSourceMap.get(key);
+        if (info === undefined)
+            return;
+        const srcType = info.srcType;
+        if (this.folderNameToolTip === null)
+            return;
+        const rows = this.folderNameToolTip.TableRows();
+        if (rows === null)
+            return;
+        for (const row of rows) {
+            const rowIndex = row.rowIndex;
+            row.style.display = this.folderTypeList[rowIndex] === srcType ? `` : `none`;
+        }
+    }
+    toggleFolderToolTipUis(forceInvis = false) {
+        if (this.folderTypeToolTip !== null && this.folderNameToolTip !== null) {
+            const visible = this.folderTypeToolTip.GetVisible();
+            this.folderTypeToolTip.SetVisible(forceInvis ? false : !visible);
+            this.folderNameToolTip.SetVisible(visible);
+        }
+    }
+    /*
+    private folderTypeMap: Map<string, VideoSourceInfo> = new Map<string, VideoSourceInfo>([
+        [`audio1`, { displayText: `音声再生１`, srcType: `audio1`, url: `E:/Music`, subDirs: new Array<string> }],
+        [`audio2`, { displayText: `音声再生２`, srcType: `audio2`, url: `E:/Music(MP3Convert)`, subDirs: new Array<string> }],
+        [`video1`, { displayText: `動画再生１`, srcType: `video1`, url: `E:/Youtube Videos`, subDirs: new Array<string> }],
+        [`video2`, { displayText: `動画再生２`, srcType: `video2`, url: `E:/Youtube Videos(FromPowerDVD)`, subDirs: new Array<string> }],
+    ])
+    */
+    videoSourceMap = new Map;
+    makeFolderTypeTable() {
+        //テーブル作成
+        const nCol = 2;
+        const table = new HtmlMakerTable();
+        table.makeDim(nCol, this.videoSourceMap.size);
+        //カラム定義
+        let rowIndex = -1;
+        for (const [key, info] of this.videoSourceMap) {
+            //フォルダタイプ選択のURLの選択肢
+            const folderTypes = new HtmlMakerOptionRadio();
+            const typePairs = new Array;
+            typePairs.push(`${info.displayText}/${key}`);
+            folderTypes.selectionPair = typePairs;
+            folderTypes.selectedItem = key === `audio1` ? key : ``;
+            folderTypes.classify = `${this.folderTypePrefix}-${key}`;
+            rowIndex++;
+            const title = key.startsWith(`audio`) ? `🎧` : `🎦`;
+            this.setTableRowRadio(0, rowIndex, title, folderTypes, table, this.folderTitleCssClassName(), this.folderTypeCssClassName());
+        }
+        //行テンプレート初期化
+        table.makeRowTemplate(this.tableRowCssClassName());
+        return table;
+    }
+    folderTypeCssText() {
+        const url = this.folderTypeCssClassName();
+        const marker = HtmlMakerCommonCss.radioBackClassMark;
+        const activeText = HtmlMakerCommonCss.radioActiveKeyText;
+        return `
+/* タイトル */
+[class*="${this.folderTitleCssClassName()}"] {
+white-space: nowrap;
+}
+/* 右側のセルの箱（td、またはその中のdivコンテナ） */
+[id*="${url}${marker}"] {
+${HtmlMakerCommonCss.radioBackCssText}
+width: 92%;        /* 親のツールチップの幅いっぱいに広げる */
+}
+/* 5つの選択肢（div）それぞれの法律 */
+[id*="${url}"] {
+${HtmlMakerCommonCss.radioNormCssText}
+}
+/* 現在選択されているアイテム（selectedItem = '1' など）が光る法律 */
+[id*="${url}"].${activeText} {
+${HtmlMakerCommonCss.radioActCssText}
+}
+`.trim();
+    }
+    async makeFolderTypeToolTip() {
+        const toolTipName = HtmlMakerToolTipMgr.MakeUniqueName(`video`, `folderType`);
+        const toolTipFind = HtmlMakerToolTipMgr.FindBy(toolTipName);
+        if (toolTipFind !== null)
+            return null;
+        HtmlMakerToolTipMgr.Add(toolTipName);
+        const toolTipNew = HtmlMakerToolTipMgr.FindBy(toolTipName);
+        if (toolTipNew !== null) {
+            const table = await this.makeFolderTypeTable();
+            toolTipNew.name = toolTipName;
+            toolTipNew.InvisibleAll();
+            toolTipNew.SetTitle(this.folderTypeToolTipTitle + ``);
+            toolTipNew.SetTable(table, this.folderTypeCssText());
+            toolTipNew.onChangedTableSelection = this.onFolderTypeChanged;
+            toolTipNew.MgrType = HtmlMakerToolTipMgrTypes.NotMgr;
+            toolTipNew.heightPx = `200`;
+            toolTipNew.applyCss();
+            toolTipNew.Show(document.body);
+            toolTipNew.SetVisible(false);
+            toolTipNew.EnableEvents();
+        }
+        return toolTipNew;
+    }
+    setTableRowRadio(cellIndex, rowIndex, title, opt, table, titleCssClassName, optCssClassName) {
+        table.getCell(cellIndex, rowIndex).typeInfo.setLabel(title, false);
+        table.getCell(cellIndex, rowIndex).className = titleCssClassName;
+        table.getCell(cellIndex, rowIndex).typeInfo.using.itemId = rowIndex + table.firstRowIndex;
+        cellIndex++;
+        const cellOpt = table.getCell(cellIndex, rowIndex);
+        cellOpt.typeInfo.setRadio(opt);
+        cellOpt.className = optCssClassName;
+        cellOpt.typeInfo.using.itemId = rowIndex + table.firstRowIndex;
+        return cellOpt;
+    }
+    tableRowCssClassName() {
+        return `folderType-select-row`;
+    }
+    folderTitleCssClassName() {
+        return `folderType-select-title`;
+    }
+    folderTypeCssClassName() {
+        return `folderType-select-type`;
+    }
+    //ここからフォルダ名選択
+    makeFolderNameActions(toolTipNew) {
+        if (toolTipNew === null)
+            return;
+        if (toolTipNew.actDiv === null)
+            return;
+        const actDiv = toolTipNew.actDiv;
+        const okBtnName = `${actDiv.className}-ok`;
+        const okBtn = document.createElement(`button`);
+        okBtn.className = okBtnName;
+        okBtn.id = okBtnName;
+        okBtn.innerHTML = `📁開く`;
+        const cancelBtnName = `${actDiv.className}-cancel`;
+        const cancelBtn = document.createElement(`button`);
+        cancelBtn.className = cancelBtnName;
+        cancelBtn.id = cancelBtnName;
+        cancelBtn.innerHTML = `❌キャンセル`;
+        actDiv.appendChild(okBtn);
+        actDiv.appendChild(cancelBtn);
+        okBtn.addEventListener("click", this.onClickFolderNameOk);
+        cancelBtn.addEventListener("click", this.onClickFolderNameCancel);
+    }
+    onClickFolderNameOk = async (event) => {
+        this.toggleFolderToolTipUis(true);
+        if (this.folderNameToolTip === null)
+            return;
+        const rows = this.folderNameToolTip.TableRows();
+        if (rows === null)
+            return;
+        const fileArray = new Array;
+        for (const row of rows) {
+            const rowIndex = row.rowIndex;
+            if (row.style.display === `none`)
+                continue;
+            const elems = this.folderNameToolTip.RowElems(rowIndex);
+            if (elems === null)
+                continue;
+            const nameElem = elems.get(this.folderNameCssClassName());
+            if (nameElem === undefined)
+                continue;
+            const isActive = this.folderNameToolTip.IsActive(nameElem);
+            if (!isActive)
+                continue;
+            let folderName = nameElem.dataset.classify;
+            if (folderName === undefined)
+                continue;
+            folderName = folderName.substring(this.folderNamePrefix.length + 1);
+            console.log(folderName, isActive);
+            const filePathList = await this.sendScanFiles(folderName) || [];
+            for (const filePath of filePathList) {
+                const pathArray = filePath.replace(/\\/g, '/').split(`/`);
+                const prop = filePath.endsWith(`.mp3`) ? { type: "audio/mpeg" } : { type: "video/mp4" };
+                const file = new File([`${filePath}`], pathArray[pathArray.length - 1], prop);
+                const fileSign = await file.text();
+                console.log(file, fileSign);
+                fileArray.push(file);
+            }
+        }
+        await this.setupVideoModePlayList(fileArray);
+    };
+    onClickFolderNameCancel = async (event) => {
+        this.toggleFolderToolTipUis();
+    };
+    //フォルダ名選択のオプションUI（ツールチップUIで作成）
+    folderNameToolTip = null; //フォルダ名選択
+    folderNameToolTipTitle = "フォルダ選択";
+    onFolderNameChanged = async (classify, selectedKey, selectedValue, changed, rowIndex) => {
+        //console.log(`onFolderNameChanged::radio`, classify, selectedKey, selectedValue)
+        switch (classify) {
+            case `video-folderName`:
+                break;
+        }
+    };
+    makeFolderNameTable() {
+        this.folderTypeList = new Array;
+        //テーブル作成
+        const nCol = 2;
+        const table = new HtmlMakerTable();
+        table.makeDim(nCol, this.titles.length);
+        //カラム定義
+        let rowIndex = -1;
+        for (const titlePath of this.titles) {
+            let match = null;
+            for (const [key, info] of this.videoSourceMap) {
+                if (titlePath.startsWith(info.url)) {
+                    match = info;
+                    //break
+                }
+            }
+            if (match === null)
+                continue;
+            const key = titlePath;
+            const srcType = match.srcType;
+            let displayText = titlePath.substring(match.url.length + 1);
+            displayText = displayText.replace(/\//g, ' > ');
+            //console.log(displayText)
+            //フォルダ名選択のURLの選択肢
+            const folderTypes = new HtmlMakerOptionRadio();
+            const typePairs = new Array;
+            typePairs.push(`${displayText}/${key}`);
+            const rowSelectedItems = new Array;
+            //if (key === `audio1`)
+            //    rowSelectedItems.push(key)
+            folderTypes.selectionPair = typePairs;
+            folderTypes.selectedItems = rowSelectedItems;
+            folderTypes.selectType = HtmlMakerOptionItemSelectTypes.Multi;
+            folderTypes.classify = `${this.folderNamePrefix}-${key}`;
+            rowIndex++;
+            const title = srcType.startsWith(`audio`) ? `🎧` : `🎦`;
+            this.setTableRowRadio(0, rowIndex, title, folderTypes, table, this.folderTitleCssClassName(), this.folderNameCssClassName());
+            this.folderTypeList.push(srcType);
+        }
+        //行テンプレート初期化
+        table.makeRowTemplate(this.tableRowCssClassName());
+        return table;
+    }
+    folderNameCssText(actDiv) {
+        const url = this.folderNameCssClassName();
+        const marker = HtmlMakerCommonCss.radioBackClassMark;
+        const activeText = HtmlMakerCommonCss.radioActiveKeyText;
+        let btnOptCss = ``;
+        if (actDiv !== null) {
+            const okBtnName = `${actDiv.className}-ok`;
+            const cancelBtnName = `${actDiv.className}-cancel`;
+            const css = `
+background: ${HtmlMakerCommonCss.normBkColor};
+color: black;
+border: 1px solid #777;
+border-radius: 3px;
+width: 120px;
+height: 22px;
+display: inline-flex;
+align-items: center;
+justify-content: center;
+font-size: 14px;
+padding-bottom: 4px; /* 下にパディングを入れて、文字を上に押し上げる */
+cursor: pointer;
+transition: background 0.2s;
+`;
+            btnOptCss = `
+#${okBtnName} {
+${css}
+}
+#${okBtnName}:hover {
+${HtmlMakerCommonCss.btnHoverCssText}
+}
+#${cancelBtnName} {
+${css}
+}
+#${cancelBtnName}:hover {
+${HtmlMakerCommonCss.btnHoverCssText}
+}
+`.trim();
+        }
+        return `
+/* タイトル */
+[class*="${this.folderTitleCssClassName()}"] {
+white-space: nowrap;
+}
+/* 右側のセルの箱（td、またはその中のdivコンテナ） */
+[id*="${url}${marker}"] {
+${HtmlMakerCommonCss.radioBackCssText}
+width: 320px;
+}
+/* 5つの選択肢（div）それぞれの法律 */
+[id*="${url}"] {
+${HtmlMakerCommonCss.radioNormCssText}
+}
+/* 現在選択されているアイテム（selectedItem = '1' など）が光る法律 */
+[id*="${url}"].${activeText} {
+${HtmlMakerCommonCss.radioActCssText}
+}
+
+${btnOptCss}
+`.trim();
+    }
+    async makeFolderNameToolTip() {
+        const toolTipName = HtmlMakerToolTipMgr.MakeUniqueName(`video`, `folderName`);
+        const toolTipFind = HtmlMakerToolTipMgr.FindBy(toolTipName);
+        if (toolTipFind !== null)
+            return null;
+        HtmlMakerToolTipMgr.Add(toolTipName, HtmlMakerToolTipCloseTypes.None);
+        const toolTipNew = HtmlMakerToolTipMgr.FindBy(toolTipName);
+        if (toolTipNew !== null) {
+            const table = await this.makeFolderNameTable();
+            this.makeFolderNameActions(toolTipNew);
+            toolTipNew.name = toolTipName;
+            toolTipNew.InvisibleAll();
+            toolTipNew.SetTitle(this.folderNameToolTipTitle + ``);
+            toolTipNew.SetTable(table, this.folderNameCssText(toolTipNew.actDiv));
+            toolTipNew.onChangedTableSelection = this.onFolderNameChanged;
+            toolTipNew.MgrType = HtmlMakerToolTipMgrTypes.NotMgr;
+            toolTipNew.heightPx = `200`;
+            toolTipNew.usingWordWrap = false;
+            toolTipNew.applyCss();
+            toolTipNew.Show(document.body);
+            toolTipNew.SetVisible(false);
+            toolTipNew.EnableEvents();
+        }
+        return toolTipNew;
+    }
+    _folderTitleCssClassName() {
+        return `folderName-select-title`;
+    }
+    folderNameCssClassName() {
+        return `folderName-select-type`;
+    }
+    folderTypeList = new Array;
+    titles = new Array;
+    /*
+    private titles = [
+`E:/Music/31HITS～THE GOLD DISC AWARD 2003～`,
+`E:/Music/360`,
+//`E:/Music/B'z`,
+`E:/Music/BAB`,
+`E:/Music/bertemu`,
+`E:/Music/Best of My Life～Single Selection`,
+`E:/Music/BIRTH`,
+`E:/Music/BOLERO`,
+//`E:/Music/Boney M`,
+//`E:/Music/DREAMS COME TRUE`,
+`E:/Music/E-S-P`,
+//`E:/Music/Every Little Thing`,
+`E:/Music/From Me To You`,
+//`E:/Music/GARNiDELiA`,
+`E:/Music/Growing`,
+`E:/Music/Gyuu`,
+`E:/Music/Iravati`,
+`E:/Music/ji ma ma`,
+//`E:/Music/Kiroro`,
+`E:/Music/KOMEGUNY`,
+//`E:/Music/krage`,
+`E:/Music/Lluvia`,
+`E:/Music/Love Punch`,
+`E:/Music/MADE IN TWENTY (20)`,
+`E:/Music/MAISONdes`,
+`E:/Music/Miho's Select`,
+`E:/Music/ParaDOX`,
+`E:/Music/Perfect Crime`,
+`E:/Music/PRECIOUS COLLECTION 1995-2002 _Disc 1_`,
+`E:/Music/PRECIOUS COLLECTION 1995-2002 _Disc 2_`,
+//`E:/Music/REBECCA`,
+`E:/Music/RECYCLE Greatest Hits of SPITZ`,
+`E:/Music/SINGLES`,
+//`E:/Music/SPEED`,
+`E:/Music/SPHERE`,
+`E:/Music/SPIRIT`,
+`E:/Music/Super Best Of Yumi Arai _Disc 1_`,
+`E:/Music/Super Best Of Yumi Arai _Disc 2_`,
+//`E:/Music/Superfly`,
+//`E:/Music/The Cover Girls`,
+`E:/Music/The Voice`,
+//`E:/Music/Uru`,
+`E:/Music/WAVE`,
+`E:/Music/あゝ青春`,
+`E:/Music/ふるさと`,
+`E:/Music/イルカ セレクション`,
+`E:/Music/インソムニア`,
+`E:/Music/ベストだぜ!!`,
+`E:/Music/ベストコレクション`,
+`E:/Music/ベスト・セレクト ON TV`,
+//`E:/Music/中島みゆき`,
+//`E:/Music/中森明菜`,
+//`E:/Music/夏服`,
+//`E:/Music/大黒摩季`,
+//`E:/Music/太田裕美`,
+//`E:/Music/宇多田ひかる`,
+//`E:/Music/安室奈美恵`,
+//`E:/Music/小松未歩`,
+//`E:/Music/岡本真夜`,
+//`E:/Music/工藤静香`,
+//`E:/Music/平松愛理`,
+//`E:/Music/広瀬香美`,
+//`E:/Music/徳永英明`,
+`E:/Music/揺れる想い`,
+`E:/Music/時の扉`,
+`E:/Music/時の贈り物 渡辺真知子ベストセレクション`,
+`E:/Music/晴れときどきくもり`,
+`E:/Music/桜の木の下`,
+//`E:/Music/浜崎あゆみ`,
+//`E:/Music/浜田省吾`,
+`E:/Music/無罪モラトリアム`,
+//`E:/Music/田村直美`,
+`E:/Music/空の風景`,
+//`E:/Music/荻野目洋子`,
+//`E:/Music/酒井法子`,
+`E:/Music/31HITS～THE GOLD DISC AWARD 2003～/31HITS～THE GOLD DISC AWARD 2003～ _Disc 1_`,
+`E:/Music/31HITS～THE GOLD DISC AWARD 2003～/31HITS～THE GOLD DISC AWARD 2003～ _Disc 2_`,
+`E:/Music/B'z/B'z The Best ''ULTRA Treasure'' _Disc 1_`,
+`E:/Music/B'z/B'z The Best ''ULTRA Treasure'' _Disc 2_`,
+`E:/Music/B'z/B'z The _Mixture_`,
+`E:/Music/B'z/BAD COMMUNICATION`,
+`E:/Music/B'z/IN THE LIFE`,
+`E:/Music/B'z/LOOSE`,
+`E:/Music/B'z/RISKY`,
+`E:/Music/B'z/RUN`,
+`E:/Music/B'z/SURVIVE`,
+`E:/Music/Boney M/The Magic Of Boney M`,
+`E:/Music/DREAMS COME TRUE/MILLION KISSES`,
+`E:/Music/DREAMS COME TRUE/The Swinging Star`,
+`E:/Music/DREAMS COME TRUE/WONDER 3`,
+`E:/Music/Every Little Thing/4 FORCE`,
+`E:/Music/Every Little Thing/SUPER EUROBEAT presents Euro Every Little Thing`,
+`E:/Music/Every Little Thing/Time to Destination`,
+`E:/Music/GARNiDELiA/響喜乱舞`,
+`E:/Music/ji ma ma/BEST OF ji ma ma ～君に贈るうた～`,
+`E:/Music/Kiroro/好きな人 ～キロロの空～`,
+`E:/Music/Kiroro/長い間～キロロの森～`,
+`E:/Music/krage/my blue [限定盤]`,
+`E:/Music/MAISONdes/ノイジールーム`,
+`E:/Music/REBECCA/OLIVE`,
+`E:/Music/REBECCA/POISON`,
+`E:/Music/REBECCA/The Best of Dreams`,
+`E:/Music/SPEED/Carry On my way`,
+`E:/Music/SPEED/Starting Over`,
+`E:/Music/Superfly/Superfly BEST _Disc 1_`,
+`E:/Music/Superfly/Superfly BEST _Disc 2_`,
+`E:/Music/The Cover Girls/All That Glitters Isn't Gold`,
+`E:/Music/The Cover Girls/Show Me`,
+`E:/Music/Uru/コントラスト`,
+`E:/Music/Uru/コントラスト [Bonus Disc]`,
+`E:/Music/中島みゆき/LOVE OR NOTHING`,
+`E:/Music/中島みゆき/ララバイSINGER`,
+`E:/Music/中島みゆき/予感`,
+`E:/Music/中森明菜/BEST`,
+`E:/Music/中森明菜/BEST II`,
+`E:/Music/中森明菜/BEST III`,
+`E:/Music/中森明菜/BITTER AND SWEET`,
+`E:/Music/中森明菜/CD '87`,
+`E:/Music/中森明菜/CRIMSON`,
+`E:/Music/中森明菜/Cross My Palm`,
+`E:/Music/中森明菜/CRUISE`,
+`E:/Music/中森明菜/D404ME`,
+`E:/Music/中森明菜/Femme Fatale`,
+`E:/Music/中森明菜/Stock`,
+`E:/Music/中森明菜/UNBALANCE + BALANCE`,
+`E:/Music/中森明菜/不思議`,
+`E:/Music/大黒摩季/DA DA DA`,
+`E:/Music/大黒摩季/LA_ LA_ LA`,
+`E:/Music/大黒摩季/MOTHER EARTH`,
+`E:/Music/大黒摩季/O`,
+`E:/Music/大黒摩季/POWER OF DREAMS`,
+`E:/Music/大黒摩季/U_Be Love`,
+`E:/Music/大黒摩季/永遠の夢に向かって`,
+`E:/Music/太田裕美/太田裕美 ゴールデンJ-POP THE BEST _Disc 1_`,
+`E:/Music/太田裕美/太田裕美 ゴールデンJ-POP THE BEST _Disc 2_`,
+`E:/Music/宇多田ひかる/Distance`,
+`E:/Music/宇多田ひかる/First Love`,
+`E:/Music/宇多田ひかる/Precious`,
+`E:/Music/安室奈美恵/181920`,
+`E:/Music/安室奈美恵/BEST FICTION`,
+`E:/Music/小松未歩/2nd～未来`,
+`E:/Music/小松未歩/謎`,
+`E:/Music/岡本真夜/Hello`,
+`E:/Music/岡本真夜/Smile`,
+`E:/Music/岡本真夜/Sun & Moon`,
+`E:/Music/工藤静香/gradation`,
+`E:/Music/工藤静香/HARVEST-1`,
+`E:/Music/工藤静香/intimate`,
+`E:/Music/工藤静香/JOY`,
+`E:/Music/工藤静香/Rise me`,
+`E:/Music/工藤静香/SUPER BEST SHIZUKA KUDO _Disc 1_`,
+`E:/Music/工藤静香/SUPER BEST SHIZUKA KUDO _Disc 2_`,
+`E:/Music/工藤静香/Trinity`,
+`E:/Music/平松愛理/Erhythm`,
+`E:/Music/平松愛理/My Dear`,
+`E:/Music/平松愛理/redeem`,
+`E:/Music/広瀬香美/Harvest`,
+`E:/Music/広瀬香美/Music D_`,
+`E:/Music/広瀬香美/SUCCESS STORY`,
+`E:/Music/広瀬香美/広瀬香美 THE BEST_Love Winters_`,
+`E:/Music/徳永英明/INTRO_ II`,
+`E:/Music/徳永英明/VOCALIST 3`,
+`E:/Music/浜崎あゆみ/(miss)understood`,
+`E:/Music/浜崎あゆみ/A BALLADS`,
+`E:/Music/浜崎あゆみ/A BEST`,
+`E:/Music/浜崎あゆみ/A SUMMER BEST _Disc 1_`,
+`E:/Music/浜崎あゆみ/A SUMMER BEST _Disc 2_`,
+`E:/Music/浜崎あゆみ/ayu-mi-x 4 + selection Non-Stop Mega Mix Version _Disc 1_`,
+`E:/Music/浜崎あゆみ/ayu-mi-x 4 + selection Non-Stop Mega Mix Version _Disc 2_`,
+`E:/Music/浜崎あゆみ/ayu-mi-x Ⅲ Non Stop Mega Mix Version _Disc 1_`,
+`E:/Music/浜崎あゆみ/ayu-mi-x Ⅲ Non Stop Mega Mix Version _Disc 2_`,
+`E:/Music/浜崎あゆみ/ayumi hamasaki RMX WORKS from Cyber TRANCE presents ayu TRANCE 3`,
+`E:/Music/浜崎あゆみ/COLOURS`,
+`E:/Music/浜崎あゆみ/Cyber TRANCE presents ayu trance 2`,
+`E:/Music/浜崎あゆみ/Duty`,
+`E:/Music/浜崎あゆみ/GUILTY`,
+`E:/Music/浜崎あゆみ/I am___`,
+`E:/Music/浜崎あゆみ/LOVE again`,
+`E:/Music/浜崎あゆみ/Love Songs`,
+`E:/Music/浜崎あゆみ/LOVEppears _Disc 1_`,
+`E:/Music/浜崎あゆみ/LOVEppears _Disc 2_`,
+`E:/Music/浜崎あゆみ/MY STORY`,
+`E:/Music/浜崎あゆみ/NEXT LEVEL`,
+`E:/Music/浜崎あゆみ/NEXT LEVEL _Disc 2_`,
+`E:/Music/浜崎あゆみ/Party Queen`,
+`E:/Music/浜崎あゆみ/RAINBOW`,
+`E:/Music/浜崎あゆみ/Rock'n'Roll Circus`,
+`E:/Music/浜崎あゆみ/Secret`,
+`E:/Music/浜崎あゆみ/SUPER EUROBEAT presents ayu-ro mix`,
+`E:/Music/浜崎あゆみ/SUPER EUROBEAT presents ayu-ro mix2`,
+`E:/Music/浜田省吾/J_Boy _Disc 1_`,
+`E:/Music/浜田省吾/J_Boy _Disc 2_`,
+`E:/Music/浜田省吾/君が人生の時…`,
+`E:/Music/田村直美/MONSTER OF POP`,
+`E:/Music/田村直美/N'`,
+`E:/Music/田村直美/THANX A MILLION`,
+`E:/Music/荻野目洋子/CD-RIDER`,
+`E:/Music/荻野目洋子/Fair Tension`,
+`E:/Music/荻野目洋子/NON-STOPPER 荻野目洋子 _THE BEAT_`,
+`E:/Music/荻野目洋子/POP GROOVER`,
+`E:/Music/荻野目洋子/Verge Of Love`,
+`E:/Music/荻野目洋子/流行歌手`,
+`E:/Music/酒井法子/Magical Montage company`,
+`E:/Music/酒井法子/Singles～NORIKO BEST～`,
+`E:/Music/酒井法子/素顔 (ノーメイク)`,
+
+`E:/Music(MP3Convert)/AKB48`,
+`E:/Music(MP3Convert)/Boney M`,
+`E:/Music(MP3Convert)/FlushDance`,
+`E:/Music(MP3Convert)/GARNiDELiA`,
+`E:/Music(MP3Convert)/GARNiDELiA COVER COLLECTiON`,
+`E:/Music(MP3Convert)/MAISONdes`,
+`E:/Music(MP3Convert)/Reol`,
+`E:/Music(MP3Convert)/vocapnda`,
+`E:/Music(MP3Convert)/ZONE`,
+`E:/Music(MP3Convert)/_まだコピーしていない`,
+`E:/Music(MP3Convert)/アニメ`,
+`E:/Music(MP3Convert)/エトセトラ`,
+`E:/Music(MP3Convert)/カノエラナ`,
+`E:/Music(MP3Convert)/綾香`,
+`E:/Music(MP3Convert)/むﾄ`,
+`E:/Music(MP3Convert)/その他`,
+`E:/Music(MP3Convert)/林原めぐみ`,
+`E:/Music(MP3Convert)/みうめ・MARiA[メイリア]・217`,
+`E:/Music(MP3Convert)/鬼頭明里`,
+`E:/Music(MP3Convert)/krage`,
+`E:/Music(MP3Convert)/フラッシュダンス`,
+`E:/Music(MP3Convert)/相川七瀬`,
+`E:/Music(MP3Convert)/milet`,
+`E:/Music(MP3Convert)/asmi`,
+`E:/Music(MP3Convert)/CLASS_y`,
+`E:/Music(MP3Convert)/MindaRyn`,
+`E:/Music(MP3Convert)/MOONCHILD`,
+`E:/Music(MP3Convert)/Saved`,
+`E:/Music(MP3Convert)/トゲナシトゲアリ`,
+`E:/Music(MP3Convert)/Boney M/The Magic Of Boney M`,
+`E:/Music(MP3Convert)/GARNiDELiA/響喜乱舞`,
+`E:/Music(MP3Convert)/トゲナシトゲアリ/棘アリ`,
+`E:/Music(MP3Convert)/トゲナシトゲアリ/【Official Music Video】`,
+
+`E:/Youtube Videos/AKB48`,
+`E:/Youtube Videos/BoA`,
+`E:/Youtube Videos/Girls' Generation`,
+`E:/Youtube Videos/KARA`,
+`E:/Youtube Videos/T-ARA`,
+`E:/Youtube Videos/ZONE`,
+`E:/Youtube Videos/テレサ・テン`,
+`E:/Youtube Videos/レベッカ`,
+`E:/Youtube Videos/板野友美`,
+`E:/Youtube Videos/絢香`,
+
+`E:/Youtube Videos(FromPowerDVD)/asmi`,
+`E:/Youtube Videos(FromPowerDVD)/CLASS_y`,
+`E:/Youtube Videos(FromPowerDVD)/GARNiDELiA COVER COLLECTiON`,
+`E:/Youtube Videos(FromPowerDVD)/MAISONdes`,
+`E:/Youtube Videos(FromPowerDVD)/milet`,
+`E:/Youtube Videos(FromPowerDVD)/MindaRyn`,
+`E:/Youtube Videos(FromPowerDVD)/MOONCHILD`,
+`E:/Youtube Videos(FromPowerDVD)/Reol`,
+`E:/Youtube Videos(FromPowerDVD)/Saved`,
+`E:/Youtube Videos(FromPowerDVD)/vocapnda`,
+`E:/Youtube Videos(FromPowerDVD)/その他`,
+`E:/Youtube Videos(FromPowerDVD)/むﾄ`,
+`E:/Youtube Videos(FromPowerDVD)/アニメ`,
+`E:/Youtube Videos(FromPowerDVD)/カノエラナ`,
+`E:/Youtube Videos(FromPowerDVD)/フラッシュダンス`,
+`E:/Youtube Videos(FromPowerDVD)/相川七瀬`,
+`E:/Youtube Videos(FromPowerDVD)/林原めぐみ`,
+`E:/Youtube Videos(FromPowerDVD)/みうめ・MARiA[メイリア]・217`,
+`E:/Youtube Videos(FromPowerDVD)/鬼頭明里`,
+`E:/Youtube Videos(FromPowerDVD)/krage`,
+`E:/Youtube Videos(FromPowerDVD)/YENA`,
+`E:/Youtube Videos(FromPowerDVD)/トゲナシトゲアリ`,
+`E:/Youtube Videos(FromPowerDVD)/CrosSing`,
+`E:/Youtube Videos(FromPowerDVD)/その他2`,
+`E:/Youtube Videos(FromPowerDVD)/ガールズバンドクライ【期間限定公開】`,
+`E:/Youtube Videos(FromPowerDVD)/本好きの下剋上`,
+`E:/Youtube Videos(FromPowerDVD)/スレイヤーズ`,
+`E:/Youtube Videos(FromPowerDVD)/アニメ2_`,
+`E:/Youtube Videos(FromPowerDVD)/アニメ2`,
+`E:/Youtube Videos(FromPowerDVD)/トゲナシトゲアリ/棘アリ`,
+`E:/Youtube Videos(FromPowerDVD)/トゲナシトゲアリ/【Official Music Video】`,
+    ]
+    */
     //ここから再生時間選択
     timeSelectCtl = null; //再生時間選択
     makeTimeSelectCtl() {
@@ -383,6 +1168,17 @@ export class VideoPlay {
                 this.setCurrentTime(seconds);
         }, 
         /*onDnAction*/
+        async (ev) => {
+            //console.log(`[onDnAction] ${ev.callerName} ${ev.result}`)
+            if (this.getPausedCurrentTime() === -1)
+                ev.cancel = true;
+            const seconds = this.isInDuration(ev.result, this.getDuration());
+            if (seconds === -1)
+                ev.cancel = true;
+            if (!ev.cancel)
+                this.setCurrentTime(seconds);
+        }, 
+        /*onApply*/
         async (ev) => {
             //console.log(`[onDnAction] ${ev.callerName} ${ev.result}`)
             if (this.getPausedCurrentTime() === -1)
@@ -462,9 +1258,9 @@ export class VideoPlay {
                         const playIndex = Number(splited[splited.length - 1]);
                         if (this.dockUI.selectedPlayer === this.videoElem) {
                             if (playIndex !== 0) {
-                                const existFile = this.revokeSrc();
+                                const existFile = await this.revokeSrc();
                                 const videoInfo = playIndex !== 0 ? this.playList[playIndex - 1] : existFile;
-                                this.setSrc(videoInfo);
+                                await this.setSrc(videoInfo);
                                 await this.videoElem.play();
                                 console.log(`**update before**`, this.playList);
                                 this.playList[playIndex - 1] = existFile;
@@ -959,7 +1755,7 @@ ${HtmlMakerCommonCss.btnHoverCssText}
             toolTipNew.heightPx = `400`;
             toolTipNew.applyCss();
             toolTipNew.MgrType = HtmlMakerToolTipMgrTypes.NotMgr;
-            toolTipNew.Show(document.body); //videoElem.className
+            toolTipNew.Show(document.body, -80);
             toolTipNew.SetVisible(false);
             toolTipNew.EnableEvents();
             toolTipNew.EnableFirstVisible(this.onVideoEditOnFirstVisible);
@@ -1102,13 +1898,13 @@ ${HtmlMakerCommonCss.btnHoverCssText}
         const rcDlg = dlg.getBoundingClientRect();
         if (this.dockUI.selectedPlayer === this.videoElem) {
             const rcVideo = this.videoElem.getBoundingClientRect();
-            dlg.style.left = `${rcVideo.left + rcDlg.width / 2 + 20}px`;
-            dlg.style.top = `${rcVideo.top + 20}px`;
+            dlg.style.left = `${rcVideo.left + rcDlg.width / 2 + 10}px`;
+            dlg.style.top = `${rcVideo.top + 10}px`;
         }
         else {
             const rcVideo = document.getElementById(this.ytElemId).getBoundingClientRect();
-            dlg.style.left = `${rcVideo.left + rcDlg.width / 2 + 20}px`;
-            dlg.style.top = `${rcVideo.top + 20}px`;
+            dlg.style.left = `${rcVideo.left + rcDlg.width / 2 + 10}px`;
+            dlg.style.top = `${rcVideo.top + 10}px`;
             this.setPlayListItems = this.setYtPlayListItems;
             this.makePlayListCtl();
             this.ytPlayListUpdate();
@@ -1141,6 +1937,10 @@ ${HtmlMakerCommonCss.btnHoverCssText}
     };
     openUI = null;
     onClickOpenBtn = async (event) => {
+        if (this.isInElectron) {
+            this.folderTypeToolTip.SetVisible(true);
+            return;
+        }
         if (this.openUI !== null)
             return;
         this.openUI = new FileSelect();
@@ -1372,6 +2172,9 @@ ${HtmlMakerCommonCss.btnHoverCssText}
             this.makeTimeSelectCtl();
             this.playEditToolTip = await this.makePlayEditCtlToolTip();
             this.videoEditToolTip = await this.makeVideoEditCtlToolTip();
+            this.folderTypeToolTip = await this.makeFolderTypeToolTip();
+            this.folderNameToolTip = await this.makeFolderNameToolTip();
+            this.selectFolderType(`audio1`);
         }
         return toolTipNew;
     }
@@ -1434,6 +2237,7 @@ transition: background 0.2s;
             placeholderDiv.style.display = 'none';
             placeholderDiv.style.width = '100vw';
             placeholderDiv.style.height = '100vh';
+            //placeholderDiv.style.position = `fixed` //これを入れないとなぜか「ポインタ<div>」が下に表示される
             document.body.appendChild(placeholderDiv);
             this.dockUI.ytElemId = this.ytElemId;
             this.dockUI.ytPlayer = placeholderDiv;
@@ -1501,8 +2305,9 @@ transition: background 0.2s;
                 mute: 0
             },
             events: {
-                onReady: () => {
+                onReady: async () => {
                     console.log('YouTubeプレイヤーの準備が完了し、動画が表示されました！');
+                    await this.sendSetTitle();
                     if (this.ytFirstSeek > 0) {
                         this.ytPlayer.seekTo(this.ytFirstSeek, true);
                         this.ytFirstSeek = -1;
@@ -1568,6 +2373,12 @@ transition: background 0.2s;
             choiceItems.push(itemMedia);
         }
     }
+}
+export class VideoSourceInfo {
+    srcType = ``;
+    displayText = ``;
+    url = ``;
+    subDirs = new Array;
 }
 // --------------------------------------------------
 //# sourceMappingURL=VideoPlayer.js.map

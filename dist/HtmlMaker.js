@@ -90,7 +90,7 @@ user-select: none;           /* テキスト選択を禁止 */
 touch-action: none;          /* ブラウザ独自のスクロールやズームを無効化 */
 `.trim();
     }
-    /** ダイアログタイトル全般 */
+    /** ダイアログタイトル全般(WordWrapあり) */
     static get titleColorText() {
         return `
 background: linear-gradient(to bottom, ${this.offColor}, ${this.onColor}); /* Win風グラデ */
@@ -99,6 +99,17 @@ color: #000000;
 ${this.textDisableText}
 
 white-space: nowrap;         /* 改行を禁止 */
+text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+`.trim();
+    }
+    /** ダイアログタイトル全般(WordWrapなし) */
+    static get titleColorTextNoWordWrap() {
+        return `
+background: linear-gradient(to bottom, ${this.offColor}, ${this.onColor}); /* Win風グラデ */
+color: #000000;
+
+${this.textDisableText}
+
 text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
 `.trim();
     }
@@ -1907,6 +1918,7 @@ export class HtmlMakerTimeSelect extends HtmlMakerCtlBase {
     ssElem;
     onUp;
     onDown;
+    onApply;
     setListener(ctlName, parentName, callerName) {
         this.dispose();
         this.callerName = callerName;
@@ -2003,6 +2015,14 @@ export class HtmlMakerTimeSelect extends HtmlMakerCtlBase {
                         }
                     }
                     break;
+                case this.hhValCssName():
+                    if (this.onApply !== undefined) {
+                        const evCtl = new HtmlMakerCtlEvent();
+                        evCtl.callerName = this.callerName;
+                        evCtl.result = this.getText();
+                        await this.onApply(evCtl);
+                    }
+                    break;
                 case this.mmUpCssName():
                     if (this.onUp !== undefined) {
                         const updated = this.update(0, 1, 0);
@@ -2027,6 +2047,13 @@ export class HtmlMakerTimeSelect extends HtmlMakerCtlBase {
                             this.mmElem.textContent = updated[1];
                             this.onDnAction();
                         }
+                    }
+                case this.mmValCssName():
+                    if (this.onApply !== undefined) {
+                        const evCtl = new HtmlMakerCtlEvent();
+                        evCtl.callerName = this.callerName;
+                        evCtl.result = this.getText();
+                        await this.onApply(evCtl);
                     }
                     break;
                 case this.ssUpCssName():
@@ -2053,6 +2080,14 @@ export class HtmlMakerTimeSelect extends HtmlMakerCtlBase {
                             this.ssElem.textContent = updated[2];
                             this.onDnAction();
                         }
+                    }
+                    break;
+                case this.ssValCssName():
+                    if (this.onApply !== undefined) {
+                        const evCtl = new HtmlMakerCtlEvent();
+                        evCtl.callerName = this.callerName;
+                        evCtl.result = this.getText();
+                        await this.onApply(evCtl);
                     }
                     break;
             }
@@ -2161,12 +2196,13 @@ border: 1px solid #b4b107;
 }
 `.trim();
     }
-    enableEvents(onUp, onDown) {
+    enableEvents(onUp, onDown, onApply) {
         if (this.ctlElem === null)
             return false;
         this.htmlMaker.enableTableEvents(this.ctlElem.className);
         this.onUp = onUp;
         this.onDown = onDown;
+        this.onApply = onApply;
         return true;
     }
     disableEvents() {
@@ -2217,6 +2253,12 @@ border: 1px solid #b4b107;
         const res = hh + `:` + mm + `:` + ss;
         return [hh, mm, ss, res];
     }
+    getText() {
+        let hh = Number(this.hhElem.textContent);
+        let mm = Number(this.mmElem.textContent);
+        let ss = Number(this.ssElem.textContent);
+        return hh + `:` + mm + `:` + ss;
+    }
     tblCssName() { return `${this.ctlName}-tbl`; }
     hhUpCssName() { return `${this.ctlName}-hhUpBtn`; }
     hhDwCssName() { return `${this.ctlName}-hhDwBtn`; }
@@ -2252,7 +2294,9 @@ export class HtmlMakerChoice extends HtmlMakerCtlBase {
     itemWidth = 100; //itemWordWrap = true の場合の幅(px)
     twins;
     twinText = `📌`;
-    //private callerName: string = ``
+    get name() {
+        return this.ctlElem !== null ? this.ctlElem.className : ``;
+    }
     htmlMaker = new HtmlMaker();
     onSelect;
     table;
@@ -2583,6 +2627,48 @@ ${twinCssAll}
     }
     get tableRowCssName() {
         return `${this.tblElem.className}-row`;
+    }
+    currentRowIndex = -1;
+    MoveNextRow() {
+        if (this.tblElem === null)
+            return;
+        if (this.currentRowIndex === -1) {
+            this.currentRowIndex = 0;
+        }
+        const parentElem = this.tblElem.parentElement;
+        const limit = parentElem.scrollTop + parentElem.clientHeight >= parentElem.scrollHeight - 1;
+        let nextIndex = this.currentRowIndex + 1;
+        if (limit)
+            nextIndex = 0;
+        this.scroll(nextIndex);
+        this.currentRowIndex = nextIndex;
+    }
+    MovePrevRow() {
+        if (this.tblElem === null)
+            return;
+        const parentElem = this.tblElem.parentElement;
+        const isTop = parentElem.scrollTop <= 3;
+        // すでに一番上にいるなら最終行へ
+        if (isTop) {
+            const lastIndex = this.tblElem.rows.length - 1;
+            this.scroll(lastIndex);
+            this.currentRowIndex = lastIndex;
+            return;
+        }
+        // 現在のスクロール位置（親divの上端）に最も近い行を探す
+        const rows = Array.from(this.tblElem.rows);
+        const parentTop = parentElem.getBoundingClientRect().top;
+        // 親の上端より下（または同じ位置）にある最初の行を見つける
+        let topVisibleIndex = rows.findIndex(row => {
+            return row.getBoundingClientRect().top >= parentTop - 1;
+        });
+        if (topVisibleIndex === -1) {
+            topVisibleIndex = rows.length - 1;
+        }
+        // 「今一番上に見えている行」の1つ上をターゲットにする
+        const nextIndex = Math.max(0, topVisibleIndex - 1);
+        this.scroll(nextIndex);
+        this.currentRowIndex = nextIndex;
     }
 }
 export class HtmlMakerFlyoutGridItem {
@@ -6809,7 +6895,7 @@ export class HtmlMakerToolTip {
             return null;
         const dlg = document.createElement("dialog");
         dlg.id = dlgName;
-        dlg.className = this.dlgName;
+        dlg.className = dlgName;
         dlgParent.appendChild(dlg);
         this.dlg = dlg;
         this.cpMenu.SetDlgInfo(this.dlg, dlgParent);
@@ -7144,6 +7230,11 @@ export class HtmlMakerToolTip {
         }
         return changed;
     }
+    IsActive(elem) {
+        const activeKeyText = HtmlMakerCommonCss.radioActiveKeyText;
+        let isActive = elem.classList.contains(activeKeyText);
+        return isActive;
+    }
     curRowIndex = -1;
     SetCurRowIndex(rowIndex = -1, toScroll = false) {
         if (this.tblElem === null)
@@ -7199,6 +7290,59 @@ export class HtmlMakerToolTip {
             rowIndex--;
         }
         return false;
+    }
+    MoveNextRow() {
+        if (this.tblElem === null)
+            return;
+        if (this.curRowIndex === -1) {
+            this.curRowIndex = 0;
+        }
+        const parentElem = this.tblElem.parentElement;
+        const limit = parentElem.scrollTop + parentElem.clientHeight >= parentElem.scrollHeight - 1;
+        let nextIndex = this.curRowIndex + 1;
+        if (limit)
+            nextIndex = 0;
+        while (this.tblElem.rows[nextIndex].style.display === `none`) {
+            nextIndex++;
+        }
+        this.scroll(nextIndex);
+        this.curRowIndex = nextIndex;
+    }
+    MovePrevRow() {
+        if (this.tblElem === null)
+            return;
+        const parentElem = this.tblElem.parentElement;
+        const isTop = parentElem.scrollTop <= 3;
+        // すでに一番上にいるなら最終行へ
+        if (isTop) {
+            let lastIndex = this.tblElem.rows.length - 1;
+            while (this.tblElem.rows[lastIndex].style.display === `none`) {
+                lastIndex--;
+            }
+            this.scroll(lastIndex);
+            this.curRowIndex = lastIndex;
+            return;
+        }
+        // 現在のスクロール位置（親divの上端）に最も近い行を探す
+        const rows = Array.from(this.tblElem.rows);
+        const parentTop = parentElem.getBoundingClientRect().top;
+        // 親の上端より下（または同じ位置）にある最初の行を見つける
+        let topVisibleIndex = rows.findIndex(row => {
+            return row.getBoundingClientRect().top >= parentTop - 1;
+        });
+        if (topVisibleIndex === -1) {
+            topVisibleIndex = rows.length - 1;
+        }
+        // 「今一番上に見えている行」の1つ上をターゲットにする
+        const nextIndex = Math.max(0, topVisibleIndex - 1);
+        this.scroll(nextIndex);
+        this.curRowIndex = nextIndex;
+    }
+    scroll(rowIndex) {
+        if (this.tblElem === null)
+            return false;
+        this.tblElem.rows[rowIndex].scrollIntoView({ behavior: 'auto', block: 'start' });
+        return true;
     }
     /**チェックしたときの挙動 */
     autoCheck = true;
@@ -7330,7 +7474,7 @@ export class HtmlMakerToolTip {
         }
         return checkedMap;
     }
-    Show(parentClassName) {
+    Show(parentClassName, offsetTop = 0) {
         this.dlg.show();
         let dlgParent = null;
         if (parentClassName instanceof HTMLElement) {
@@ -7341,17 +7485,16 @@ export class HtmlMakerToolTip {
         }
         if (dlgParent !== null) {
             const rcParent = dlgParent.getBoundingClientRect();
+            const rcDlg = this.dlg.getBoundingClientRect();
             let px = rcParent.left + rcParent.width / 2;
             let py = rcParent.top + rcParent.height / 2;
             if (rcParent.height === 0) {
-                const rcDlg = this.dlg.getBoundingClientRect();
-                py = rcParent.top + (rcParent.right - rcDlg.height) / 2;
+                py = rcParent.top + (window.innerHeight - rcDlg.height) / 2;
             }
-            const rcDlg = this.dlg.getBoundingClientRect();
             if (px - rcDlg.width / 2 <= 0)
                 px += rcParent.width / 4;
             this.dlg.style.left = `${px}px`;
-            this.dlg.style.top = `${py}px`;
+            this.dlg.style.top = `${py + offsetTop}px`;
         }
     }
     onFirstVisible = undefined;
@@ -7695,12 +7838,14 @@ export class HtmlMakerToolTip {
             }
         }
     }
+    usingWordWrap = true;
     applyCss() {
         const styleId = `${this.name}-style`;
         if (document.getElementById(styleId))
             return;
         const topPx = `100`;
         const leftPx = `120`;
+        const titleColorText = this.usingWordWrap ? HtmlMakerCommonCss.titleColorText : HtmlMakerCommonCss.titleColorTextNoWordWrap;
         const spanCssText = this.toolTipType === HtmlMakerToolTipTypes.Memo ? `
 .${this.spanName} {
 white-space: pre;
@@ -7722,12 +7867,12 @@ ${HtmlMakerCommonCss.dlgBkColorText}
   padding: 2px;
   ${HtmlMakerCommonCss.borderShadowText}
 
- ${HtmlMakerCommonCss.titleColorText}
+ ${titleColorText}
 }
 
 /* ボタンをまとめるコンテナ */
 .${this.toolDivName} {
- ${HtmlMakerCommonCss.titleColorText}
+ ${titleColorText}
  display: flex;
  gap: 0px;
 }
@@ -7788,7 +7933,21 @@ ${this.auxCssText}
     }
     dispose() {
         this.DisableTableClick();
+        this.DisableLongTap();
         this.DisableMouseUp();
+        this.DisableSelection();
+        if (this.tblElem !== null) {
+            this.tblElem.remove();
+            this.tblElem = null;
+        }
+        if (this.div !== null) {
+            this.div.remove();
+            //this.div = null
+        }
+        if (this.dlg !== null) {
+            this.dlg.remove();
+            //this.dlg = null
+        }
     }
     mover = new DialogMover;
     onMoveDone;
@@ -7805,7 +7964,7 @@ ${this.auxCssText}
     get toolNameActs() { return `${this.dlgName}-tool-acts`; }
     get toolNameAct() { return `${this.dlg.id}-tool-act`; }
     get toolNameTitle() { return `${this.dlg.id}-tool-title`; }
-    get dlgName() { return `toolTip-dlg-common`; }
+    get dlgName() { return `${this.dlg.id}`; }
     get divName() { return `${this.dlg.id}-div`; }
     get spanName() { return `${this.dlgName}-span`; }
     get tableName() { return `${this.dlgName}-table`; }
@@ -8555,6 +8714,8 @@ export class FileSelect {
     onCancel = undefined;
     fileInput = null;
     Open() {
+        if (this.fileInput !== null)
+            return;
         const fileInput = document.createElement('input');
         fileInput.type = 'file';
         fileInput.multiple = this.multiple; // 複数選択を許可する場合
@@ -8564,8 +8725,8 @@ export class FileSelect {
         this.parentElem.appendChild(fileInput);
         fileInput.addEventListener('change', this.onChange);
         fileInput.addEventListener('cancel', this.onCancelInternal);
-        fileInput.click();
         this.fileInput = fileInput;
+        fileInput.click();
     }
     onChange = async (event) => {
         const files = event.target.files;
@@ -8630,6 +8791,9 @@ export class GamepadHelper {
     gamepadConnected = false;
     gamepadMap = new Map;
     axesMap = new Map;
+    axisDirX = 0; //十字キー：index === 0 : X方向：左=-1、右=1
+    axisDirY = 1; //十字キー：index === 1 : Y方向：上=-1、下=1
+    axisUp = -2; //十字キー：離した状態
     enableGamePad() {
         if (this.gamepadConnected)
             return;
@@ -8637,9 +8801,18 @@ export class GamepadHelper {
             this.gamepadConnected = true;
             console.log("ゲームパッドが接続されました:%s (index: %d, axes: %d, buttons: %d)", event.gamepad.id, event.gamepad.index, event.gamepad.axes.length, event.gamepad.buttons.length);
             for (let index = 0; index < event.gamepad.axes.length; index++) {
-                this.axesMap.set(index, -2);
+                this.axesMap.set(index, this.axisUp);
             }
             this.sense();
+        });
+        // フォーカスが外れたらポインターを薄くし、フォーカスが戻ったらハッキリ表示する
+        window.addEventListener('blur', () => {
+            if (this.axisPtrElem)
+                this.axisPtrElem.style.opacity = '0.2';
+        });
+        window.addEventListener('focus', () => {
+            if (this.axisPtrElem)
+                this.axisPtrElem.style.opacity = '1.0';
         });
     }
     usingButtonChanged(bid, onChanged) {
@@ -8653,6 +8826,11 @@ export class GamepadHelper {
             return;
         if (this.gamepadMap === null)
             return;
+        // ★ 追加：自分のウィンドウにフォーカスがない場合は、入力を無視して次のフレームへスキップする
+        if (!document.hasFocus()) {
+            requestAnimationFrame(this.sense);
+            return;
+        }
         const gamepads = navigator.getGamepads();
         const gamepad = gamepads[0];
         if (gamepad !== null) {
@@ -8685,10 +8863,20 @@ export class GamepadHelper {
                 const old = this.axesMap.get(index);
                 if (old === undefined)
                     continue;
-                if (index === 0 || index === 1) {
+                const isAxisMoved = index === this.axisDirX || index === this.axisDirY;
+                if (isAxisMoved) {
                     if (axis === -1 || axis === 0 || axis === 1) {
-                        const isFirst = old === -2 ? true : false;
-                        console.log(`**P**`, index, axis, isFirst);
+                        const isPrsRelChanged = old === this.axisUp ? true : false;
+                        if (isPrsRelChanged) {
+                            console.log(`**P**`, index, axis, isPrsRelChanged);
+                        }
+                        else {
+                            const xDelta = index === this.axisDirX ? 1 * axis : 0;
+                            const yDelta = index === this.axisDirY ? 1 * axis : 0;
+                            const moved = this.moveVirtualPointer(xDelta, yDelta);
+                            if (moved.res) {
+                            }
+                        }
                         this.axesMap.set(index, axis);
                     }
                     else {
@@ -8696,13 +8884,87 @@ export class GamepadHelper {
                         }
                         else {
                         }
-                        this.axesMap.set(index, -2);
+                        this.axesMap.set(index, this.axisUp);
                     }
                 }
             }
         }
         requestAnimationFrame(this.sense);
     };
+    axisPtrElem = null;
+    pointerSize = 16;
+    initVirtualPointer() {
+        const pointer = document.createElement('div');
+        pointer.textContent = `👆`;
+        pointer.style.position = 'fixed'; // ビューポート基準にするため fixed がおすすめ
+        pointer.style.top = '0px'; // ← これが必須でした
+        pointer.style.left = '0px'; // ← これが必須でした
+        pointer.style.width = '16px';
+        pointer.style.height = '16px';
+        pointer.style.backgroundColor = 'red';
+        pointer.style.borderRadius = '50%';
+        pointer.style.zIndex = '9999';
+        // 【重要】これがないとポインタ自身が取得されてしまう
+        pointer.style.pointerEvents = 'none';
+        document.body.appendChild(pointer);
+        this.axisPtrElem = pointer;
+    }
+    moveVirtualPointer(xDelta, yDelta) {
+        const err = { res: false, x: -1, y: -1 };
+        if (this.axisPtrElem === null)
+            return err;
+        let pos = this.axisPtrElem.style.left;
+        let len = pos.length;
+        let nowX = Number(pos.substring(0, len - 2));
+        pos = this.axisPtrElem.style.top;
+        len = pos.length;
+        let nowY = Number(pos.substring(0, len - 2));
+        nowX += xDelta;
+        nowY += yDelta;
+        if (nowX < 0)
+            nowX = 0;
+        if (nowY < 0)
+            nowY = 0;
+        this.axisPtrElem.style.left = `${nowX}px`;
+        this.axisPtrElem.style.top = `${nowY}px`;
+        return { res: true, x: nowX, y: nowY };
+    }
+    getElemsCurrentPos() {
+        if (this.axisPtrElem === null)
+            return null;
+        let pos = this.axisPtrElem.style.left;
+        let len = pos.length;
+        let nowX = Number(pos.substring(0, len - 2));
+        pos = this.axisPtrElem.style.top;
+        len = pos.length;
+        let nowY = Number(pos.substring(0, len - 2));
+        return this.getElemsByPos(nowX, nowY, this.pointerSize);
+    }
+    getElemsByPos(x, y, size) {
+        const corners = [
+            { cx: x, cy: y }, //左上
+            { cx: x + size, cy: y }, //右上
+            { cx: x, cy: y + size }, //左下
+            { cx: x + size, cy: y + size }, //右下
+            { cx: x + size / 2, cy: y + size / 2 }, //中央
+        ];
+        const hitElements = new Set();
+        for (const { cx, cy } of corners) {
+            /*
+            const el = document.elementFromPoint(cx, cy)
+            if (el) {
+            hitElements.add(el) // Setを使うことで同じ要素の重複を防ぐ
+            }
+            */
+            const els = document.elementsFromPoint(cx, cy);
+            for (const el of els) {
+                if (el) {
+                    hitElements.add(el); // Setを使うことで同じ要素の重複を防ぐ
+                }
+            }
+        }
+        return Array.from(hitElements);
+    }
 }
 export class GamepadHelperItem {
     bid = -1;
@@ -8712,5 +8974,8 @@ export class GamepadHelperItem {
     tchanged = false;
     onChanged;
     onPressed;
+    get isRelease() {
+        return this.pval === false && this.tval === false;
+    }
 }
 //# sourceMappingURL=HtmlMaker.js.map
